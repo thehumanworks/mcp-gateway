@@ -50,7 +50,7 @@
                         root = ./.;
                         fileset = lib.fileset.unions [
                           ./pyproject.toml
-                          (lib.fileset.fileFilter (f: f.hasExt "py") ./src)
+                          (lib.fileset.fileFilter (f: f.hasExt "py" || f.hasExt "json") ./src)
                         ];
                       };
                     });
@@ -87,7 +87,13 @@
             # The build sandbox sets SSL_CERT_FILE to a nonexistent file.
             export SSL_CERT_FILE="${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
             ${app}/bin/python -Ic 'from dopplersdk import DopplerSDK; import psycopg2'
-            ${app}/bin/mcp-proxy </dev/null
+            # The bundled config needs RADIUS_API_KEY: without Doppler or the
+            # variable it must refuse to start; with it, it serves until EOF.
+            if env -u DOPPLER_TOKEN -u RADIUS_API_KEY ${app}/bin/mcp-proxy </dev/null 2>err; then
+              echo "started without its secrets" >&2; exit 1
+            fi
+            grep -q 'RADIUS_API_KEY not found' err
+            RADIUS_API_KEY=smoke-placeholder ${app}/bin/mcp-proxy </dev/null
             touch "$out"
           '';
         }
