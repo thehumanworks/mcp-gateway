@@ -1,0 +1,7 @@
+/result
+/result-*
+/.venv/
+/.direnv/
+/dist/
+__pycache__/
+*.py[cod]

@@ -1,53 +1,113 @@
 {
-  description = "A minimal flake template that you can adapt to your own project";
+  description = "MCP proxy application and uv development shell";
 
-  inputs.nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0";
+  inputs = {
+    nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0";
+    pyproject-nix.url = "github:pyproject-nix/pyproject.nix";
+    pyproject-nix.inputs.nixpkgs.follows = "nixpkgs";
+    uv2nix.url = "github:pyproject-nix/uv2nix";
+    uv2nix.inputs.nixpkgs.follows = "nixpkgs";
+    uv2nix.inputs.pyproject-nix.follows = "pyproject-nix";
+    pyproject-build-systems.url = "github:pyproject-nix/build-system-pkgs";
+    pyproject-build-systems.inputs.nixpkgs.follows = "nixpkgs";
+    pyproject-build-systems.inputs.pyproject-nix.follows = "pyproject-nix";
+    pyproject-build-systems.inputs.uv2nix.follows = "uv2nix";
+  };
 
   outputs =
-    { self, ... }@inputs:
+    {
+      self,
+      nixpkgs,
+      pyproject-nix,
+      uv2nix,
+      pyproject-build-systems,
+      ...
+    }:
     let
-      inherit (inputs.nixpkgs) lib;
-
-      supportedSystems = [
-        "x86_64-linux"
-        "aarch64-linux"
-        "aarch64-darwin"
-      ];
-
-      forEachSupportedSystem =
+      inherit (nixpkgs) lib;
+      eachSystem =
         f:
-        lib.genAttrs supportedSystems (
-          system:
-          f {
-            inherit system;
-            pkgs = import inputs.nixpkgs {
-              inherit system;
-              config.allowUnfree = true;
-            };
-          }
+        lib.genAttrs [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (
+          system: f nixpkgs.legacyPackages.${system}
         );
+      workspace = uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ./.; };
+      clientLibraries =
+        pkgs: [ pkgs.libpq ] ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin pkgs.openssl;
     in
     {
-      devShells = forEachSupportedSystem (
-        { pkgs, system }:
+      packages = eachSystem (
+        pkgs:
+        let
+          pythonSet =
+            (pkgs.callPackage pyproject-nix.build.packages { python = pkgs.python313; }).overrideScope
+              (
+                lib.composeManyExtensions [
+                  pyproject-build-systems.overlays.wheel
+                  (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
+                  (final: prev: {
+                    mcp-proxy = prev.mcp-proxy.overrideAttrs (_: {
+                      src = lib.fileset.toSource {
+                        root = ./.;
+                        fileset = lib.fileset.unions [
+                          ./pyproject.toml
+                          (lib.fileset.fileFilter (f: f.hasExt "py") ./src)
+                        ];
+                      };
+                    });
+                    psycopg2 = prev.psycopg2.overrideAttrs (old: {
+                      nativeBuildInputs =
+                        old.nativeBuildInputs ++ [ pkgs.libpq.pg_config ] ++ final.resolveBuildSystem { setuptools = [ ]; };
+                      buildInputs = (old.buildInputs or [ ]) ++ clientLibraries pkgs;
+                    });
+                  })
+                ]
+              );
+        in
         {
-          default = pkgs.mkShell {
-            packages = [
-              pkgs.uv
-              pkgs.python313
-              pkgs.libpq.pg_config
-              self.formatter.${system}
-            ];
-            buildInputs = [ pkgs.libpq ] ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin pkgs.openssl;
-            UV_PYTHON = pkgs.python313.interpreter;
-
-            shellHook = ''
-              export PS1="[mcp-proxy] $PS1"
-            '';
-          };
+          default = pythonSet.mkVirtualEnv "mcp-proxy" workspace.deps.default;
         }
       );
 
-      formatter = forEachSupportedSystem ({ pkgs, ... }: pkgs.nixfmt);
+      apps = eachSystem (pkgs: {
+        default = {
+          type = "app";
+          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/mcp-proxy";
+          meta.description = "Start the MCP proxy over stdio";
+        };
+      });
+
+      checks = eachSystem (
+        pkgs:
+        let
+          app = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        in
+        {
+          smoke = pkgs.runCommand "mcp-proxy-smoke" { } ''
+            export HOME="$TMPDIR"
+            # The build sandbox sets SSL_CERT_FILE to a nonexistent file.
+            export SSL_CERT_FILE="${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+            ${app}/bin/python -Ic 'from dopplersdk import DopplerSDK; import psycopg2'
+            ${app}/bin/mcp-proxy </dev/null
+            touch "$out"
+          '';
+        }
+      );
+
+      devShells = eachSystem (pkgs: {
+        default = pkgs.mkShell {
+          packages = [
+            pkgs.uv
+            pkgs.python313
+            pkgs.libpq.pg_config
+            pkgs.nixfmt
+          ];
+          buildInputs = clientLibraries pkgs;
+          UV_PYTHON = pkgs.python313.interpreter;
+          shellHook = ''
+            export PS1="[mcp-proxy] $PS1"
+          '';
+        };
+      });
+      formatter = eachSystem (pkgs: pkgs.nixfmt);
     };
 }

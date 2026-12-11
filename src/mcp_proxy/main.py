@@ -1,14 +1,33 @@
+import os
+
 from dopplersdk import DopplerSDK
-from fastmcp import FastMCP
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.server import create_proxy
 from fastmcp.server.providers.proxy import ProxyClient
 
-RADIUS_API_KEY = ""
+_doppler: DopplerSDK | None = None
+
+
+def doppler() -> DopplerSDK:
+    global _doppler
+    if _doppler is None:
+        _doppler = DopplerSDK()
+    return _doppler
+
+
+def secret(name: str, project: str, config: str) -> str:
+    return doppler().secrets.get(name, config, project).value.raw
+
+
+RADIUS_API_KEY = secret(
+    "RADIUS_API_KEY",
+    project=os.environ["DOPPLER_PROJECT"],
+    config=os.environ["DOPPLER_CONFIG"],
+)
 
 transport = StreamableHttpTransport(
     url="https://radius.pi.dev/mcp",
-    headers={"Authorization": f"Bearer {RADIUS_API_KEY}"},
+    headers={"Authorization": f"Bearer {RADIUS_API_KEY}"} if RADIUS_API_KEY else {},
 )
 
 backend = ProxyClient(transport, forward_incoming_headers=True)
