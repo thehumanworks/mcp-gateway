@@ -1,4 +1,4 @@
-"""End to end: the mcp-proxy executable over stdio, in front of stdio upstreams."""
+"""End to end: the mcp-gateway executable over stdio, in front of stdio upstreams."""
 
 import asyncio
 import json
@@ -10,7 +10,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 
-GATEWAY = Path(sys.executable).with_name("mcp-proxy")
+GATEWAY = Path(sys.executable).with_name("mcp-gateway")
 UPSTREAM = Path(__file__).with_name("upstream.py")
 # Quotes, a backslash, non-ASCII and placeholder syntax must reach the upstream as written.
 ONE_KEY = 'k"e\\y é ${TWO_KEY}'

@@ -15,7 +15,7 @@ from fastmcp import Client, FastMCP
 from hegel import generators as gs
 from pydantic import ValidationError
 
-from mcp_proxy.main import ConfigError, build, check_server_names, mount_all
+from mcp_gateway.main import ConfigError, build, check_server_names, mount_all
 
 ALLOWED = set(string.ascii_lowercase + string.digits + "-")
 
@@ -177,7 +177,7 @@ def test_build_refuses_invalid_server_names_before_reading_entries(tc):
         build({"mcpServers": {bad: entry}})
 
 
-@pytest.mark.xfail(strict=True, reason="FastMCP finding, not this proxy's")
+@pytest.mark.xfail(strict=True, reason="FastMCP finding, not this gateway's")
 @pytest.mark.parametrize("uri", ["a://.", "a://.."])
 def test_fastmcp_cannot_read_namespaced_dot_resources(uri):
     # FastMCP 4.2.8 lists upstream resource "a://." as "a://ns/." but

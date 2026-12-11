@@ -1,7 +1,7 @@
 /-!
 # The gateway's published names are unique
 
-`mount_all` in `src/mcp_proxy/main.py` mounts each upstream server `s` with
+`mount_all` in `src/mcp_gateway/main.py` mounts each upstream server `s` with
 FastMCP's namespace transform, which publishes
 
 * tool or prompt `t` as `s ++ "_" ++ t`, and

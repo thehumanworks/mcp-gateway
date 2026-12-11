@@ -115,5 +115,5 @@ def environment(env=None, doppler=None):
     env = dict(env or {})
     if doppler is not None:
         env |= {"DOPPLER_TOKEN": "dp.test", "DOPPLER_PROJECT": FakeDoppler.PROJECT, "DOPPLER_CONFIG": FakeDoppler.CONFIG}
-    with mock.patch.dict(os.environ, env, clear=True), mock.patch("mcp_proxy.main.DopplerSDK", doppler or FakeDoppler()):
+    with mock.patch.dict(os.environ, env, clear=True), mock.patch("mcp_gateway.main.DopplerSDK", doppler or FakeDoppler()):
         yield

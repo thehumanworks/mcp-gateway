@@ -1,5 +1,5 @@
 {
-  description = "MCP proxy application and uv development shell";
+  description = "MCP gateway application and uv development shell";
 
   inputs = {
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0";
@@ -40,7 +40,7 @@
             pyproject-build-systems.overlays.wheel
             (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
             (final: prev: {
-              mcp-proxy = prev.mcp-proxy.overrideAttrs (_: {
+              mcp-gateway = prev.mcp-gateway.overrideAttrs (_: {
                 src = lib.fileset.toSource {
                   root = ./.;
                   fileset = lib.fileset.unions [
@@ -60,14 +60,14 @@
     in
     {
       packages = eachSystem (pkgs: {
-        default = (pythonSetFor pkgs).mkVirtualEnv "mcp-proxy" workspace.deps.default;
+        default = (pythonSetFor pkgs).mkVirtualEnv "mcp-gateway" workspace.deps.default;
       });
 
       apps = eachSystem (pkgs: {
         default = {
           type = "app";
-          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/mcp-proxy";
-          meta.description = "Start the MCP proxy over stdio";
+          program = "${self.packages.${pkgs.stdenv.hostPlatform.system}.default}/bin/mcp-gateway";
+          meta.description = "Start the MCP gateway over stdio";
         };
       });
 
@@ -76,12 +76,12 @@
         let
           app = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
           # The package plus the dev dependency group (pytest, hegeltest).
-          devEnv = (pythonSetFor pkgs).mkVirtualEnv "mcp-proxy-dev" workspace.deps.all;
+          devEnv = (pythonSetFor pkgs).mkVirtualEnv "mcp-gateway-dev" workspace.deps.all;
         in
         {
           # Property-based (hegel) and end-to-end tests, against the packaged
           # server. The live Radius test skips: the sandbox has no Doppler token.
-          tests = pkgs.runCommand "mcp-proxy-tests" { } ''
+          tests = pkgs.runCommand "mcp-gateway-tests" { } ''
             export HOME="$TMPDIR"
             cp -r ${./tests} tests
             chmod -R u+w tests
@@ -89,26 +89,26 @@
             touch "$out"
           '';
           # Lean checks the proofs; warningAsError turns a `sorry` into a failure.
-          proofs = pkgs.runCommand "mcp-proxy-proofs" { nativeBuildInputs = [ pkgs.lean4 ]; } ''
+          proofs = pkgs.runCommand "mcp-gateway-proofs" { nativeBuildInputs = [ pkgs.lean4 ]; } ''
             export HOME="$TMPDIR"
             lean -DwarningAsError=true ${./proofs/Namespacing.lean}
             touch "$out"
           '';
-          smoke = pkgs.runCommand "mcp-proxy-smoke" { } ''
+          smoke = pkgs.runCommand "mcp-gateway-smoke" { } ''
             export HOME="$TMPDIR"
             # The build sandbox sets SSL_CERT_FILE to a nonexistent file.
             export SSL_CERT_FILE="${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
             ${app}/bin/python -Ic 'from dopplersdk import DopplerSDK; import psycopg2'
             # The bundled config needs RADIUS_API_KEY: without Doppler or the
             # variable it must refuse to start; with it, it serves until EOF.
-            if env -u DOPPLER_TOKEN -u RADIUS_API_KEY ${app}/bin/mcp-proxy </dev/null 2>err; then
+            if env -u DOPPLER_TOKEN -u RADIUS_API_KEY ${app}/bin/mcp-gateway </dev/null 2>err; then
               echo "started without its secrets" >&2; exit 1
             fi
             grep -q 'RADIUS_API_KEY not found' err
-            RADIUS_API_KEY=smoke-placeholder ${app}/bin/mcp-proxy </dev/null
+            RADIUS_API_KEY=smoke-placeholder ${app}/bin/mcp-gateway </dev/null
             # A config given on the command line replaces the bundled one.
-            ${app}/bin/mcp-proxy --config-json '{"mcpServers": {"x": {"url": "https://example.invalid/mcp"}}}' </dev/null
-            ${app}/bin/mcp-proxy --help | grep -q -- --config-json
+            ${app}/bin/mcp-gateway --config-json '{"mcpServers": {"x": {"url": "https://example.invalid/mcp"}}}' </dev/null
+            ${app}/bin/mcp-gateway --help | grep -q -- --config-json
             touch "$out"
           '';
         }
@@ -126,7 +126,7 @@
           buildInputs = clientLibraries pkgs;
           UV_PYTHON = pkgs.python313.interpreter;
           shellHook = ''
-            export PS1="[mcp-proxy] $PS1"
+            export PS1="[mcp-gateway] $PS1"
           '';
         };
       });

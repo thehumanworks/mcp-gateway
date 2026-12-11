@@ -6,7 +6,7 @@ import hegel
 import pytest
 from hegel import generators as gs
 
-from mcp_proxy.main import ConfigError, fill_secrets
+from mcp_gateway.main import ConfigError, fill_secrets
 from support import (
     ENV_TEXT,
     NAMES,

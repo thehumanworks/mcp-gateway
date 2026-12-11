@@ -13,7 +13,7 @@ import pytest
 from fastmcp import FastMCP
 from hegel import generators as gs
 
-from mcp_proxy.main import ConfigError, load_config, main, parse_args
+from mcp_gateway.main import ConfigError, load_config, main, parse_args
 from support import NAMES, environment, json_values, text_with_placeholders
 
 SERVER_NAMES = gs.one_of(gs.from_regex(r"[a-z][a-z0-9-]*", fullmatch=True), gs.text())
@@ -24,7 +24,7 @@ def load_text(text, encoding="utf-8"):
     with tempfile.TemporaryDirectory() as d:
         path = Path(d) / "servers.json"
         path.write_bytes(text if isinstance(text, bytes) else text.encode(encoding, "surrogatepass"))
-        with environment({"MCP_PROXY_CONFIG": str(path)}):
+        with environment({"MCP_GATEWAY_CONFIG": str(path)}):
             return load_config()
 
 
@@ -97,7 +97,7 @@ def servers_files(tc):
 
 
 # The four ways to give the config: two flags, two environment variables.
-ROUTES = ["--config", "--config-json", "MCP_PROXY_CONFIG", "MCP_PROXY_CONFIG_JSON"]
+ROUTES = ["--config", "--config-json", "MCP_GATEWAY_CONFIG", "MCP_GATEWAY_CONFIG_JSON"]
 
 
 def env_safe(text):
@@ -113,7 +113,7 @@ def env_safe(text):
 
 def config_route(route, content, directory):
     """(argv, env) giving the config `content` (bytes) by `route`."""
-    if route in ("--config", "MCP_PROXY_CONFIG"):
+    if route in ("--config", "MCP_GATEWAY_CONFIG"):
         path = Path(directory) / "servers.json"
         path.write_bytes(content)
         return ([route, str(path)], {}) if route == "--config" else ([], {route: str(path)})
@@ -137,7 +137,7 @@ def outcome(argv, env):
 
 @hegel.test(test_cases=1000)
 def test_every_way_of_giving_the_config_agrees(tc):
-    # --config, --config-json, MCP_PROXY_CONFIG and MCP_PROXY_CONFIG_JSON are
+    # --config, --config-json, MCP_GATEWAY_CONFIG and MCP_GATEWAY_CONFIG_JSON are
     # documented as equivalent: the same config loads the same way, or fails
     # the same way, by each of them.
     text = tc.draw(gs.one_of(gs.builds(json.dumps, configs()), duplicated().map(lambda kt: kt[1])))
@@ -149,20 +149,20 @@ def test_every_way_of_giving_the_config_agrees(tc):
 @hegel.test(test_cases=1000)
 def test_main_never_fails_with_a_traceback(tc):
     # Whatever the config holds and however it is given, main() either starts
-    # the gateway or exits with one "mcp-proxy: ..." line.
+    # the gateway or exits with one "mcp-gateway: ..." line.
     content = tc.draw(servers_files())
     route = tc.draw(gs.sampled_from(ROUTES))
-    env = tc.draw(gs.dicts(NAMES.filter(lambda n: not n.startswith("MCP_PROXY_")), gs.text(alphabet="ab${}", max_size=4), max_size=3))
+    env = tc.draw(gs.dicts(NAMES.filter(lambda n: not n.startswith("MCP_GATEWAY_")), gs.text(alphabet="ab${}", max_size=4), max_size=3))
     with tempfile.TemporaryDirectory() as d, mock.patch.object(FastMCP, "run") as run:
         argv, route_env = config_route(route, content, d)
-        if route == "MCP_PROXY_CONFIG_JSON" and not env_safe(route_env[route]):
+        if route == "MCP_GATEWAY_CONFIG_JSON" and not env_safe(route_env[route]):
             tc.reject()  # an environment variable cannot hold this text
         with environment(env | route_env):
             try:
                 main(argv)
             except SystemExit as e:
                 tc.event("exited")
-                assert isinstance(e.code, str) and e.code.startswith("mcp-proxy: ")
+                assert isinstance(e.code, str) and e.code.startswith("mcp-gateway: ")
                 return
     tc.event("started")
     run.assert_called_once()
@@ -171,14 +171,14 @@ def test_main_never_fails_with_a_traceback(tc):
 def test_flags_win_over_the_environment(tmp_path):
     (tmp_path / "flag.json").write_text('{"mcpServers": {"flag": {"url": "u"}}}')
     (tmp_path / "env.json").write_text('{"mcpServers": {"env": {"url": "u"}}}')
-    env = {"MCP_PROXY_CONFIG": str(tmp_path / "env.json")}
+    env = {"MCP_GATEWAY_CONFIG": str(tmp_path / "env.json")}
     assert outcome(["--config", str(tmp_path / "flag.json")], env) == outcome(["--config-json", '{"mcpServers": {"flag": {"url": "u"}}}'], env)
     assert json.loads(outcome(["--config", str(tmp_path / "flag.json")], env)[1]) == {"mcpServers": {"flag": {"url": "u"}}}
 
 
 def test_both_environment_variables_set_is_refused(tmp_path):
     (tmp_path / "s.json").write_text('{"mcpServers": {"a": {"url": "u"}}}')
-    env = {"MCP_PROXY_CONFIG": str(tmp_path / "s.json"), "MCP_PROXY_CONFIG_JSON": '{"mcpServers": {"b": {"url": "u"}}}'}
+    env = {"MCP_GATEWAY_CONFIG": str(tmp_path / "s.json"), "MCP_GATEWAY_CONFIG_JSON": '{"mcpServers": {"b": {"url": "u"}}}'}
     with environment(env), pytest.raises(ConfigError, match="both set"):
         load_config()
 
@@ -190,7 +190,7 @@ def test_both_flags_is_a_usage_error():
 
 
 def test_empty_config_flag_is_refused():
-    with environment(), pytest.raises(SystemExit, match="^mcp-proxy: --config needs a path$"):
+    with environment(), pytest.raises(SystemExit, match="^mcp-gateway: --config needs a path$"):
         main(["--config", ""])
 
 
@@ -200,8 +200,8 @@ def test_errors_name_the_flag_that_gave_the_config():
 
 
 def test_errors_name_the_variable_that_gave_the_config():
-    with environment({"MCP_PROXY_CONFIG_JSON": "{}"}):
-        with pytest.raises(ConfigError, match="^no servers under mcpServers in MCP_PROXY_CONFIG_JSON$"):
+    with environment({"MCP_GATEWAY_CONFIG_JSON": "{}"}):
+        with pytest.raises(ConfigError, match="^no servers under mcpServers in MCP_GATEWAY_CONFIG_JSON$"):
             load_config()
 
 
@@ -223,18 +223,18 @@ def test_servers_file_with_byte_order_mark_loads():
 
 def test_servers_file_path_expands_home(tmp_path):
     (tmp_path / "s.json").write_text('{"mcpServers": {"a": {"url": "u"}}}')
-    with environment({"HOME": str(tmp_path), "MCP_PROXY_CONFIG": "~/s.json"}):
+    with environment({"HOME": str(tmp_path), "MCP_GATEWAY_CONFIG": "~/s.json"}):
         assert load_config() == {"mcpServers": {"a": {"url": "u"}}}
 
 
 def test_missing_servers_file_exits_with_one_line(tmp_path):
     result = subprocess.run(
-        [sys.executable, "-I", "-c", "from mcp_proxy.main import main; main()"],
-        env={"PATH": os.environ["PATH"], "MCP_PROXY_CONFIG": str(tmp_path / "absent.json")},
+        [sys.executable, "-I", "-c", "from mcp_gateway.main import main; main()"],
+        env={"PATH": os.environ["PATH"], "MCP_GATEWAY_CONFIG": str(tmp_path / "absent.json")},
         capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,
         timeout=60,
     )
     assert result.returncode == 1
-    assert result.stderr.startswith("mcp-proxy: [Errno 2] No such file or directory") and result.stderr.count("\n") == 1
+    assert result.stderr.startswith("mcp-gateway: [Errno 2] No such file or directory") and result.stderr.count("\n") == 1
