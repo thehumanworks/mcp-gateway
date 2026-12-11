@@ -106,6 +106,9 @@
             fi
             grep -q 'RADIUS_API_KEY not found' err
             RADIUS_API_KEY=smoke-placeholder ${app}/bin/mcp-proxy </dev/null
+            # A config given on the command line replaces the bundled one.
+            ${app}/bin/mcp-proxy --config-json '{"mcpServers": {"x": {"url": "https://example.invalid/mcp"}}}' </dev/null
+            ${app}/bin/mcp-proxy --help | grep -q -- --config-json
             touch "$out"
           '';
         }

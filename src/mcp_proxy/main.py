@@ -1,13 +1,15 @@
 """One MCP server in front of many.
 
-Reads an `mcpServers` config (the bundled servers.json, or the file named by
-MCP_PROXY_CONFIG), fills `${NAME}` placeholders with secrets from Doppler, and
+Reads an `mcpServers` config (from --config PATH, --config-json JSON, the
+MCP_PROXY_CONFIG or MCP_PROXY_CONFIG_JSON variable, else the bundled
+servers.json), fills `${NAME}` placeholders with secrets from Doppler, and
 serves every upstream server over stdio under its own name: tool `search` of
 server `radius` becomes `radius_search`. The client supplies one credential,
 DOPPLER_TOKEN, with DOPPLER_PROJECT and DOPPLER_CONFIG naming the Doppler config
 that holds the upstream keys.
 """
 
+import argparse
 import json
 import os
 import re
@@ -45,16 +47,38 @@ def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return dict(pairs)
 
 
-def load_config() -> dict[str, Any]:
-    path = os.environ.get("MCP_PROXY_CONFIG")
-    if path:
-        text = Path(path).expanduser().read_text(encoding="utf-8-sig")
-    else:
-        text = files("mcp_proxy").joinpath("servers.json").read_text(encoding="utf-8")
+def _read(path: str) -> str:
+    return Path(path).expanduser().read_text(encoding="utf-8-sig")
+
+
+def config_text(path: str | None = None, text: str | None = None) -> tuple[str, str]:
+    """The config's text and where it came from. Arguments (--config,
+    --config-json) come first, then MCP_PROXY_CONFIG_JSON or MCP_PROXY_CONFIG,
+    then the bundled servers.json."""
+    if text is not None:
+        return text, "--config-json"
+    if path is not None:
+        if not path:
+            raise ConfigError("--config needs a path")
+        return _read(path), path
+    env_text = os.environ.get("MCP_PROXY_CONFIG_JSON")
+    env_path = os.environ.get("MCP_PROXY_CONFIG")
+    if env_text and env_path:
+        raise ConfigError("MCP_PROXY_CONFIG and MCP_PROXY_CONFIG_JSON are both set; set one of them")
+    if env_text:
+        return env_text, "MCP_PROXY_CONFIG_JSON"
+    if env_path:
+        return _read(env_path), env_path
+    return files("mcp_proxy").joinpath("servers.json").read_text(encoding="utf-8"), "the bundled servers.json"
+
+
+def load_config(path: str | None = None, text: str | None = None) -> dict[str, Any]:
+    """The config from `config_text(path, text)`, checked to hold servers."""
+    text, source = config_text(path, text)
     config = json.loads(text, object_pairs_hook=_unique_keys)
     servers = config.get("mcpServers") if isinstance(config, dict) else None
     if not servers or not isinstance(servers, dict):
-        raise ConfigError(f"no servers under mcpServers in {path or 'servers.json'}")
+        raise ConfigError(f"no servers under mcpServers in {source}")
     return config
 
 
@@ -132,9 +156,23 @@ def build(config: dict[str, Any]) -> FastMCP:
     )
 
 
-def main():
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="mcp-proxy",
+        description="Serve several MCP servers as one, over stdio, with their keys from Doppler.",
+        epilog="Without --config or --config-json, MCP_PROXY_CONFIG (a path) or MCP_PROXY_CONFIG_JSON "
+        "(the config itself) is used if set, else the bundled servers.json.",
+    )
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--config", metavar="PATH", help="read the mcpServers config from this file")
+    source.add_argument("--config-json", metavar="JSON", help="the mcpServers config itself, as JSON")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None):
+    args = parse_args(argv)
     try:
-        gateway = build(fill_secrets(load_config()))
+        gateway = build(fill_secrets(load_config(args.config, args.config_json)))
     except (ConfigError, OSError, ValueError) as e:
         sys.exit(f"mcp-proxy: {e}")
     gateway.run()
