@@ -33,40 +33,35 @@
       workspace = uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ./.; };
       clientLibraries =
         pkgs: [ pkgs.libpq ] ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin pkgs.openssl;
+      pythonSetFor =
+        pkgs:
+        (pkgs.callPackage pyproject-nix.build.packages { python = pkgs.python313; }).overrideScope (
+          lib.composeManyExtensions [
+            pyproject-build-systems.overlays.wheel
+            (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
+            (final: prev: {
+              mcp-proxy = prev.mcp-proxy.overrideAttrs (_: {
+                src = lib.fileset.toSource {
+                  root = ./.;
+                  fileset = lib.fileset.unions [
+                    ./pyproject.toml
+                    (lib.fileset.fileFilter (f: f.hasExt "py" || f.hasExt "json") ./src)
+                  ];
+                };
+              });
+              psycopg2 = prev.psycopg2.overrideAttrs (old: {
+                nativeBuildInputs =
+                  old.nativeBuildInputs ++ [ pkgs.libpq.pg_config ] ++ final.resolveBuildSystem { setuptools = [ ]; };
+                buildInputs = (old.buildInputs or [ ]) ++ clientLibraries pkgs;
+              });
+            })
+          ]
+        );
     in
     {
-      packages = eachSystem (
-        pkgs:
-        let
-          pythonSet =
-            (pkgs.callPackage pyproject-nix.build.packages { python = pkgs.python313; }).overrideScope
-              (
-                lib.composeManyExtensions [
-                  pyproject-build-systems.overlays.wheel
-                  (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
-                  (final: prev: {
-                    mcp-proxy = prev.mcp-proxy.overrideAttrs (_: {
-                      src = lib.fileset.toSource {
-                        root = ./.;
-                        fileset = lib.fileset.unions [
-                          ./pyproject.toml
-                          (lib.fileset.fileFilter (f: f.hasExt "py" || f.hasExt "json") ./src)
-                        ];
-                      };
-                    });
-                    psycopg2 = prev.psycopg2.overrideAttrs (old: {
-                      nativeBuildInputs =
-                        old.nativeBuildInputs ++ [ pkgs.libpq.pg_config ] ++ final.resolveBuildSystem { setuptools = [ ]; };
-                      buildInputs = (old.buildInputs or [ ]) ++ clientLibraries pkgs;
-                    });
-                  })
-                ]
-              );
-        in
-        {
-          default = pythonSet.mkVirtualEnv "mcp-proxy" workspace.deps.default;
-        }
-      );
+      packages = eachSystem (pkgs: {
+        default = (pythonSetFor pkgs).mkVirtualEnv "mcp-proxy" workspace.deps.default;
+      });
 
       apps = eachSystem (pkgs: {
         default = {
@@ -80,8 +75,25 @@
         pkgs:
         let
           app = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+          # The package plus the dev dependency group (pytest, hegeltest).
+          devEnv = (pythonSetFor pkgs).mkVirtualEnv "mcp-proxy-dev" workspace.deps.all;
         in
         {
+          # Property-based (hegel) and end-to-end tests, against the packaged
+          # server. The live Radius test skips: the sandbox has no Doppler token.
+          tests = pkgs.runCommand "mcp-proxy-tests" { } ''
+            export HOME="$TMPDIR"
+            cp -r ${./tests} tests
+            chmod -R u+w tests
+            ${devEnv}/bin/python -m pytest -q -p no:cacheprovider tests
+            touch "$out"
+          '';
+          # Lean checks the proofs; warningAsError turns a `sorry` into a failure.
+          proofs = pkgs.runCommand "mcp-proxy-proofs" { nativeBuildInputs = [ pkgs.lean4 ]; } ''
+            export HOME="$TMPDIR"
+            lean -DwarningAsError=true ${./proofs/Namespacing.lean}
+            touch "$out"
+          '';
           smoke = pkgs.runCommand "mcp-proxy-smoke" { } ''
             export HOME="$TMPDIR"
             # The build sandbox sets SSL_CERT_FILE to a nonexistent file.
@@ -106,6 +118,7 @@
             pkgs.python313
             pkgs.libpq.pg_config
             pkgs.nixfmt
+            pkgs.lean4
           ];
           buildInputs = clientLibraries pkgs;
           UV_PYTHON = pkgs.python313.interpreter;
