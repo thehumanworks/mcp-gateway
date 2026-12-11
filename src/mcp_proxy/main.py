@@ -12,6 +12,7 @@ def doppler() -> DopplerSDK:
     global _doppler
     if _doppler is None:
         _doppler = DopplerSDK()
+        _doppler.set_access_token(os.environ["DOPPLER_TOKEN"])
     return _doppler
 
 
