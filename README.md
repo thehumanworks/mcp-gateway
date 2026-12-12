@@ -2,9 +2,17 @@
 
 One stdio MCP server in front of several others. The client configures a single server and supplies a single credential, a Doppler token; the gateway reads every upstream server's key from Doppler and serves all their tools together.
 
-With Nix and flakes enabled, you don't need a checkout, Python, uv, or PostgreSQL installed to run it.
+Run it straight from GitHub with [uv](https://docs.astral.sh/uv/) or Nix; neither needs a checkout.
 
 ## Run from GitHub
+
+With uv (it fetches Python 3.12 or 3.13 if you have neither; every dependency installs from a wheel, so no compiler is needed):
+
+```sh
+uvx git+https://github.com/thehumanworks/mcp-gateway
+```
+
+With Nix and flakes enabled:
 
 ```sh
 nix run github:thehumanworks/mcp-gateway
@@ -19,9 +27,10 @@ This starts a server, not a command prompt: it waits for an MCP client on standa
 
 ## Choose the servers
 
-Without options, the gateway serves the servers in the bundled [`servers.json`](src/mcp_gateway/servers.json). To serve your own list without changing the repository, give it the config as a file or inline; `nix run` passes everything after `--` to the gateway:
+Without options, the gateway serves the servers in the bundled [`servers.json`](src/mcp_gateway/servers.json). To serve your own list without changing the repository, give it the config as a file or inline. `uvx` passes everything after the package to the gateway; `nix run` passes everything after `--`:
 
 ```sh
+uvx git+https://github.com/thehumanworks/mcp-gateway --config ~/servers.json
 nix run github:thehumanworks/mcp-gateway -- --config ~/servers.json
 nix run github:thehumanworks/mcp-gateway -- --config-json '{"mcpServers": {"radius": {"url": "https://radius.pi.dev/mcp", "headers": {"Authorization": "Bearer ${RADIUS_API_KEY}"}}}}'
 ```
@@ -48,7 +57,18 @@ For a client that uses `mcpServers`, with the bundled servers:
 }
 ```
 
-With your own servers file:
+With your own servers file, run by uv or by Nix:
+
+```json
+{
+  "mcpServers": {
+    "gateway": {
+      "command": "uvx",
+      "args": ["git+https://github.com/thehumanworks/mcp-gateway", "--config", "/Users/me/servers.json"]
+    }
+  }
+}
+```
 
 ```json
 {
@@ -79,7 +99,7 @@ Or with the config inline, so the client's file is all you need:
 
 Some clients, Claude Code among them, replace `${VAR}` in `args` themselves before starting the gateway, which would put the key in the arguments or fail when the client has no such variable. Writing `$` as the JSON escape `\u0024` inside the inline config, as above, hides the placeholder from the client; the gateway decodes the JSON before filling in secrets, so it still sees `${RADIUS_API_KEY}`. A file given with `--config` needs no escaping.
 
-The client passes its own environment on, so start it where `DOPPLER_TOKEN`, `DOPPLER_PROJECT` and `DOPPLER_CONFIG` are set, or add them under `env`. Use `github:thehumanworks/mcp-gateway/COMMIT_SHA` to pin a revision. To build without starting the server, use `nix build github:thehumanworks/mcp-gateway`; the executable is `./result/bin/mcp-gateway`.
+The client passes its own environment on, so start it where `DOPPLER_TOKEN`, `DOPPLER_PROJECT` and `DOPPLER_CONFIG` are set, or add them under `env`. To pin a revision, use `git+https://github.com/thehumanworks/mcp-gateway@COMMIT_SHA` with uvx, or `github:thehumanworks/mcp-gateway/COMMIT_SHA` with Nix. Nix reuses an unpinned `github:` reference for up to an hour (its `tarball-ttl`), so a new commit can take that long to reach an unpinned client. To build without starting the server, use `nix build github:thehumanworks/mcp-gateway`; the executable is `./result/bin/mcp-gateway`.
 
 ## Add a server
 
@@ -116,7 +136,7 @@ uv run mcp-gateway
 uv run pytest
 ```
 
-The shell provides Python 3.13, uv, a compiler, `pg_config`, and the libraries needed to build `psycopg2` from source. Use `uv add` to change dependencies and commit `pyproject.toml` and `uv.lock` together. The Nix package uses the same lock; it does not read `.venv` or install dependencies at startup.
+The shell provides Python 3.13, uv, nixfmt and Lean. Use `uv add` to change dependencies and commit `pyproject.toml` and `uv.lock` together. The Nix package uses the same lock; it does not read `.venv` or install dependencies at startup.
 
 Run `nix flake check` to build the package, run the tests and check the proofs, without contacting Doppler or Radius. The flake exposes outputs for Apple Silicon macOS, x86-64 Linux, and ARM64 Linux.
 

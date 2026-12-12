@@ -31,15 +31,13 @@
           system: f nixpkgs.legacyPackages.${system}
         );
       workspace = uv2nix.lib.workspace.loadWorkspace { workspaceRoot = ./.; };
-      clientLibraries =
-        pkgs: [ pkgs.libpq ] ++ lib.optional pkgs.stdenv.hostPlatform.isDarwin pkgs.openssl;
       pythonSetFor =
         pkgs:
         (pkgs.callPackage pyproject-nix.build.packages { python = pkgs.python313; }).overrideScope (
           lib.composeManyExtensions [
             pyproject-build-systems.overlays.wheel
             (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
-            (final: prev: {
+            (_: prev: {
               mcp-gateway = prev.mcp-gateway.overrideAttrs (_: {
                 src = lib.fileset.toSource {
                   root = ./.;
@@ -48,11 +46,6 @@
                     (lib.fileset.fileFilter (f: f.hasExt "py" || f.hasExt "json") ./src)
                   ];
                 };
-              });
-              psycopg2 = prev.psycopg2.overrideAttrs (old: {
-                nativeBuildInputs =
-                  old.nativeBuildInputs ++ [ pkgs.libpq.pg_config ] ++ final.resolveBuildSystem { setuptools = [ ]; };
-                buildInputs = (old.buildInputs or [ ]) ++ clientLibraries pkgs;
               });
             })
           ]
@@ -84,6 +77,7 @@
           tests = pkgs.runCommand "mcp-gateway-tests" { } ''
             export HOME="$TMPDIR"
             cp -r ${./tests} tests
+            cp ${./uv.lock} uv.lock
             chmod -R u+w tests
             ${devEnv}/bin/python -m pytest -q -p no:cacheprovider tests
             touch "$out"
@@ -98,7 +92,7 @@
             export HOME="$TMPDIR"
             # The build sandbox sets SSL_CERT_FILE to a nonexistent file.
             export SSL_CERT_FILE="${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
-            ${app}/bin/python -Ic 'from dopplersdk import DopplerSDK; import psycopg2'
+            ${app}/bin/python -Ic 'from dopplersdk import DopplerSDK'
             # The bundled config needs RADIUS_API_KEY: without Doppler or the
             # variable it must refuse to start; with it, it serves until EOF.
             if env -u DOPPLER_TOKEN -u RADIUS_API_KEY ${app}/bin/mcp-gateway </dev/null 2>err; then
@@ -119,11 +113,9 @@
           packages = [
             pkgs.uv
             pkgs.python313
-            pkgs.libpq.pg_config
             pkgs.nixfmt
             pkgs.lean4
           ];
-          buildInputs = clientLibraries pkgs;
           UV_PYTHON = pkgs.python313.interpreter;
           shellHook = ''
             export PS1="[mcp-gateway] $PS1"
